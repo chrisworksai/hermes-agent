@@ -159,6 +159,9 @@ class MemoryStore:
             content = content.strip()
             if not content:
                 raise ValueError("content must not be empty")
+            _MAX_FACT_CHARS = 2000
+            if len(content) > _MAX_FACT_CHARS:
+                content = content[:_MAX_FACT_CHARS]
 
             try:
                 cur = self._conn.execute(
