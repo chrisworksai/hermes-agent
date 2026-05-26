@@ -1454,6 +1454,8 @@ def convert_tools_to_anthropic(tools: List[Dict]) -> List[Dict]:
         if isinstance(cache_control, dict):
             anthropic_tool["cache_control"] = dict(cache_control)
         result.append(anthropic_tool)
+    if result:
+        result[-1]["cache_control"] = {"type": "ephemeral"}
     return result
 
 
