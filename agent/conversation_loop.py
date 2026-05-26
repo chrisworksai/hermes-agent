@@ -803,6 +803,8 @@ def run_conversation(
                 if _plugin_user_context:
                     _injections.append(_plugin_user_context)
                 if _injections:
+                    _total_inj = sum(len(i) for i in _injections)
+                    logger.info("Per-turn injection: %d chars from %d sources", _total_inj, len(_injections))
                     _base = api_msg.get("content", "")
                     if isinstance(_base, str):
                         api_msg["content"] = _base + "\n\n" + "\n\n".join(_injections)
