@@ -12,10 +12,41 @@ import copy
 from typing import Any, Dict, List
 
 
+_THINKING_TYPES = frozenset(("thinking", "redacted_thinking"))
+
+
+def _message_contains_thinking(msg: dict) -> bool:
+    """Return True when an assistant message contains Anthropic thinking blocks.
+
+    Anthropic rejects any mutation to the latest assistant message when it
+    contains ``thinking``/``redacted_thinking`` blocks. Prompt-caching markers
+    therefore must never be injected into such messages.
+    """
+    if msg.get("role") != "assistant":
+        return False
+    content = msg.get("content")
+    if not isinstance(content, list):
+        return False
+    return any(
+        isinstance(block, dict) and block.get("type") in _THINKING_TYPES
+        for block in content
+    )
+
+
+def _is_cache_eligible(msg: dict, native_anthropic: bool = False) -> bool:
+    """Return whether a message may safely receive a cache_control marker."""
+    if msg.get("role") == "tool":
+        return native_anthropic
+    return not _message_contains_thinking(msg)
+
+
 def _apply_cache_marker(msg: dict, cache_marker: dict, native_anthropic: bool = False) -> None:
     """Add cache_control to a single message, handling all format variations."""
     role = msg.get("role", "")
     content = msg.get("content")
+
+    if not _is_cache_eligible(msg, native_anthropic=native_anthropic):
+        return
 
     if role == "tool":
         if native_anthropic:
@@ -72,8 +103,12 @@ def apply_anthropic_cache_control(
         breakpoints_used += 1
 
     remaining = 4 - breakpoints_used
-    non_sys = [i for i in range(len(messages)) if messages[i].get("role") != "system"]
-    for idx in non_sys[-remaining:]:
+    eligible_non_sys = [
+        i for i in range(len(messages))
+        if messages[i].get("role") != "system"
+        and _is_cache_eligible(messages[i], native_anthropic=native_anthropic)
+    ]
+    for idx in eligible_non_sys[-remaining:]:
         _apply_cache_marker(messages[idx], marker, native_anthropic=native_anthropic)
 
     return messages

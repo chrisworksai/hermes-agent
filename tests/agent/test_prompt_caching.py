@@ -64,6 +64,20 @@ class TestApplyCacheMarker:
         # Should not crash on empty list
         _apply_cache_marker(msg, MARKER)
 
+    def test_assistant_thinking_message_gets_no_marker(self):
+        msg = {
+            "role": "assistant",
+            "content": [
+                {"type": "thinking", "thinking": "reasoning", "signature": "sig"},
+                {"type": "text", "text": "Visible reply"},
+            ],
+        }
+        original = copy.deepcopy(msg)
+
+        _apply_cache_marker(msg, MARKER)
+
+        assert msg == original
+
 
 class TestApplyAnthropicCacheControl:
     def test_empty_messages(self):
@@ -141,3 +155,26 @@ class TestApplyAnthropicCacheControl:
             elif "cache_control" in msg:
                 count += 1
         assert count <= 4
+
+    def test_thinking_assistant_is_skipped_and_earlier_message_backfilled(self):
+        msgs = [
+            {"role": "system", "content": "System"},
+            {"role": "user", "content": "msg1"},
+            {"role": "assistant", "content": "msg2"},
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "thinking", "thinking": "step", "signature": "sig"},
+                    {"type": "text", "text": "Visible reply"},
+                ],
+            },
+            {"role": "user", "content": "msg4"},
+        ]
+
+        result = apply_anthropic_cache_control(msgs)
+
+        assert result[1]["content"][0]["cache_control"] == MARKER
+        assert result[2]["content"][0]["cache_control"] == MARKER
+        assert result[4]["content"][0]["cache_control"] == MARKER
+        assert result[3]["content"] == msgs[3]["content"]
+        assert all("cache_control" not in block for block in result[3]["content"])

@@ -871,6 +871,26 @@ class TestConvertMessages:
         assert tool_block["content"] == "result"
         assert tool_block["cache_control"] == {"type": "ephemeral"}
 
+    def test_thinking_assistant_message_does_not_receive_cache_control(self):
+        messages = apply_anthropic_cache_control([
+            {"role": "system", "content": "System prompt"},
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "thinking", "thinking": "Need to reason.", "signature": "sig_123"},
+                    {"type": "text", "text": "Visible reply"},
+                ],
+            },
+            {"role": "user", "content": "Follow-up"},
+        ])
+
+        _, result = convert_messages_to_anthropic(messages)
+        assistant_msg = [m for m in result if m["role"] == "assistant"][0]
+
+        assert assistant_msg["content"][0]["type"] == "thinking"
+        assert assistant_msg["content"][0]["signature"] == "sig_123"
+        assert all("cache_control" not in block for block in assistant_msg["content"])
+
     def test_preserved_thinking_blocks_are_rehydrated_before_tool_use(self):
         messages = [
             {
