@@ -81,6 +81,11 @@ def build_plugins_parser(subparsers, *, cmd_plugins: Callable) -> None:
         action="store_true",
         help="Print machine-readable JSON",
     )
+    plugins_list.add_argument(
+        "--check",
+        action="store_true",
+        help="With --json: exit 1 if any enabled plugin failed to load (else exit 0)",
+    )
 
     plugins_enable = plugins_subparsers.add_parser(
         "enable", help="Enable a disabled plugin"
