@@ -1128,37 +1128,49 @@ def cmd_list(args: Any | None = None) -> None:
     entries = _filter_plugin_entries(entries, args, enabled, disabled)
 
     if getattr(args, "json", False):
-        runtime = _runtime_plugin_map()
+        want_runtime = getattr(args, "check", False)
+        # Bare `--json` stays a pure filesystem scan (byte-identical to the
+        # pre-feature output): five keys, no plugin loading. Only `--check`
+        # opts into an in-process load, which runs each plugin's register()
+        # to surface runtime `error`/`enabled` state — the cost and the
+        # side-effects of loading are strictly opt-in.
+        runtime = _runtime_plugin_map() if want_runtime else {}
         payload = []
         for name, version, description, source, _dir, key in entries:
-            info = runtime.get(key) or runtime.get(name) or {}
-            payload.append(
-                {
-                    # --- original five keys (backward compat) ---
-                    "name": name,
-                    "status": _plugin_status(name, enabled, disabled, key=key),
-                    "version": str(version),
-                    "description": description,
-                    "source": source,
-                    # --- added runtime fields ---
-                    "key": info.get("key", key),
-                    "kind": info.get("kind"),
-                    "enabled": info.get("enabled", False),
-                    "error": info.get("error"),
-                    "deferred": info.get("deferred", False),
-                    "tools": info.get("tools", 0),
-                    "hooks": info.get("hooks", 0),
-                    "middleware": info.get("middleware", 0),
-                    "commands": info.get("commands", 0),
-                }
-            )
+            entry = {
+                # --- original five keys (backward compat) ---
+                "name": name,
+                "status": _plugin_status(name, enabled, disabled, key=key),
+                "version": str(version),
+                "description": description,
+                "source": source,
+            }
+            if want_runtime:
+                info = runtime.get(key) or runtime.get(name) or {}
+                entry.update(
+                    {
+                        "key": info.get("key", key),
+                        "kind": info.get("kind"),
+                        "enabled": info.get("enabled", False),
+                        "error": info.get("error"),
+                        "deferred": info.get("deferred", False),
+                        "tools": info.get("tools", 0),
+                        "hooks": info.get("hooks", 0),
+                        "middleware": info.get("middleware", 0),
+                        "commands": info.get("commands", 0),
+                    }
+                )
+            payload.append(entry)
         print(json.dumps(payload, indent=2))
-        if getattr(args, "check", False):
+        if want_runtime:
+            # Gate on the CONFIG-enabled set (status == "enabled"), never the
+            # runtime `enabled` flag: a plugin whose register() raised is left
+            # enabled=False + error set, so keying off runtime enabled would
+            # filter it out and falsely pass.
             broken = [
                 p
                 for p in payload
-                if _plugin_status(p["name"], enabled, disabled, key=p["key"]) == "enabled"
-                and p.get("error") is not None
+                if p["status"] == "enabled" and p.get("error") is not None
             ]
             if broken:
                 sys.exit(1)

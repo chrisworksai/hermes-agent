@@ -100,7 +100,7 @@ def test_cmd_list_json_output(monkeypatch, capsys):
         lambda: {"web-search-plus": _runtime("web-search-plus")},
     )
 
-    plugins_cmd.cmd_list(_args(json=True))
+    plugins_cmd.cmd_list(_args(json=True, check=True))
 
     payload = json.loads(capsys.readouterr().out)
     assert len(payload) == 1
@@ -111,7 +111,7 @@ def test_cmd_list_json_output(monkeypatch, capsys):
     assert obj["version"] == "2.2.0"
     assert obj["description"] == "Search"
     assert obj["source"] == "git"
-    # added runtime fields
+    # added runtime fields (present under --check)
     assert obj["error"] is None
     assert obj["enabled"] is True
 
@@ -201,6 +201,8 @@ def _wire(monkeypatch, entries, enabled, runtime):
 
 
 def test_cmd_list_json_output_includes_error_field(monkeypatch, capsys):
+    # Runtime fields (error/enabled) appear only under --check, which opts into
+    # the in-process plugin load. Bare --json stays a pure FS scan.
     entries = [("web-search-plus", "2.2.0", "Search", "git", None, "web-search-plus")]
     _wire(
         monkeypatch,
@@ -209,12 +211,44 @@ def test_cmd_list_json_output_includes_error_field(monkeypatch, capsys):
         {"web-search-plus": _runtime("web-search-plus")},
     )
 
-    plugins_cmd.cmd_list(_args(json=True))
+    plugins_cmd.cmd_list(_args(json=True, check=True))
     obj = json.loads(capsys.readouterr().out)[0]
     assert obj["error"] is None
     assert obj["enabled"] is True
     for k in ("name", "status", "version", "description", "source"):
         assert k in obj
+
+
+def test_cmd_list_json_bare_is_pure_fs_scan(monkeypatch, capsys):
+    # Regression guard for the "glass" contract: bare --json must NOT load
+    # plugins (no register() side effects) and must NOT carry runtime keys —
+    # byte-compatible with the pre-feature five-key output.
+    entries = [("web-search-plus", "2.2.0", "Search", "git", None, "web-search-plus")]
+    loaded = {"n": 0}
+
+    def _boom():
+        loaded["n"] += 1
+        return {"web-search-plus": _runtime("web-search-plus")}
+
+    monkeypatch.setattr(plugins_cmd, "_discover_all_plugins", lambda: entries)
+    monkeypatch.setattr(plugins_cmd, "_get_enabled_set", lambda: {"web-search-plus"})
+    monkeypatch.setattr(plugins_cmd, "_get_disabled_set", lambda: set())
+    monkeypatch.setattr(plugins_cmd, "_runtime_plugin_map", _boom)
+
+    plugins_cmd.cmd_list(_args(json=True))
+    obj = json.loads(capsys.readouterr().out)[0]
+    assert loaded["n"] == 0  # runtime map never consulted → no register() run
+    assert sorted(obj.keys()) == ["description", "name", "source", "status", "version"]
+
+
+def test_cmd_list_bare_json_ignores_broken_enabled_plugin(monkeypatch, capsys):
+    # Bare --json never fails, even if an enabled plugin is broken — the gate
+    # is opt-in via --check only. (R1 coverage.)
+    entries = [("broken", "1.0.0", "d", "git", None, "broken")]
+    _wire(monkeypatch, entries, {"broken"}, {"broken": _runtime("broken", "boom")})
+    plugins_cmd.cmd_list(_args(json=True))  # must NOT raise SystemExit
+    obj = json.loads(capsys.readouterr().out)[0]
+    assert "error" not in obj  # no runtime load without --check
 
 
 def test_cmd_list_check_exits_nonzero_on_plugin_error(monkeypatch, capsys):
