@@ -1095,6 +1095,22 @@ def _filter_plugin_entries(entries: list, args: Any, enabled: set, disabled: set
     return filtered
 
 
+def _runtime_plugin_map() -> dict[str, dict]:
+    """Load plugins and return {key: info_dict} from the live PluginManager.
+
+    Invoking this runs each plugin's register() synchronously in THIS process,
+    so a required-patch break raises -> loaded.error is set. Keyed by the plugin
+    'key' (falling back to name), matching list_plugins().
+    """
+    from hermes_cli.plugins import discover_plugins, get_plugin_manager
+
+    discover_plugins()
+    out: dict[str, dict] = {}
+    for info in get_plugin_manager().list_plugins():
+        out[info.get("key") or info["name"]] = info
+    return out
+
+
 def cmd_list(args: Any | None = None) -> None:
     """List all plugins (bundled + user) with enabled/disabled state."""
     from rich.console import Console
@@ -1112,17 +1128,40 @@ def cmd_list(args: Any | None = None) -> None:
     entries = _filter_plugin_entries(entries, args, enabled, disabled)
 
     if getattr(args, "json", False):
-        payload = [
-            {
-                "name": name,
-                "status": _plugin_status(name, enabled, disabled, key=key),
-                "version": str(version),
-                "description": description,
-                "source": source,
-            }
-            for name, version, description, source, _dir, key in entries
-        ]
+        runtime = _runtime_plugin_map()
+        payload = []
+        for name, version, description, source, _dir, key in entries:
+            info = runtime.get(key) or runtime.get(name) or {}
+            payload.append(
+                {
+                    # --- original five keys (backward compat) ---
+                    "name": name,
+                    "status": _plugin_status(name, enabled, disabled, key=key),
+                    "version": str(version),
+                    "description": description,
+                    "source": source,
+                    # --- added runtime fields ---
+                    "key": info.get("key", key),
+                    "kind": info.get("kind"),
+                    "enabled": info.get("enabled", False),
+                    "error": info.get("error"),
+                    "deferred": info.get("deferred", False),
+                    "tools": info.get("tools", 0),
+                    "hooks": info.get("hooks", 0),
+                    "middleware": info.get("middleware", 0),
+                    "commands": info.get("commands", 0),
+                }
+            )
         print(json.dumps(payload, indent=2))
+        if getattr(args, "check", False):
+            broken = [
+                p
+                for p in payload
+                if _plugin_status(p["name"], enabled, disabled, key=p["key"]) == "enabled"
+                and p.get("error") is not None
+            ]
+            if broken:
+                sys.exit(1)
         return
 
     if getattr(args, "plain", False):
