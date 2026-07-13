@@ -84,7 +84,9 @@ def build_plugins_parser(subparsers, *, cmd_plugins: Callable) -> None:
     plugins_list.add_argument(
         "--check",
         action="store_true",
-        help="With --json: exit 1 if any enabled plugin failed to load (else exit 0)",
+        help="With --json: load each enabled plugin in-process and exit 1 if any "
+        "failed to load (else exit 0). Note: this runs each plugin's register(), "
+        "so plugins with load-time side effects will execute them.",
     )
 
     plugins_enable = plugins_subparsers.add_parser(
